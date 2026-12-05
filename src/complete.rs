@@ -14,7 +14,7 @@ pub const ITEM_CMDS: [&[u8]; 11] = [
 ];
 
 /// One line per command: insert text, shown text, description, example.
-const COMMANDS: [(&str, &str, &str, &str); 27] = [
+const COMMANDS: [(&str, &str, &str, &str); 28] = [
     ("list", "list", "List open items, numbered", "list"),
     (
         "list --today",
@@ -99,6 +99,12 @@ const COMMANDS: [(&str, &str, &str, &str); 27] = [
         "pick",
         "Pick an open item with fzf, mark it done",
         "pick",
+    ),
+    (
+        "plan",
+        "plan",
+        "Start the day: choose what Today holds",
+        "plan",
     ),
     ("edit", "edit", "Open the list in your editor", "edit"),
     (

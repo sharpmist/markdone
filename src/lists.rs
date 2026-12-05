@@ -151,7 +151,7 @@ impl Lists {
 
     /// The list called `name` (which need not exist): the default list's file is `TODO_FILE`;
     /// another list's is `<lists folder>/<name>.md`. Its hidden files sit next to it, named after
-    /// its file name: `.<file>.lock`, `.<file>.bak`, `.<file>.sum`.
+    /// its file name: `.<file>.lock`, `.<file>.bak`, `.<file>.sum`, `.<file>.plan`.
     pub fn list(&self, name: &[u8]) -> List {
         let file = if name == self.default_name.as_slice() {
             self.default_file.clone()
@@ -171,6 +171,7 @@ impl Lists {
             files: Files {
                 bak: hidden(".bak"),
                 sum: hidden(".sum"),
+                plan: hidden(".plan"),
                 file,
             },
         }
@@ -377,6 +378,7 @@ impl Lists {
         rm(list.file()).map_err(|()| failed())?;
         rm(&list.files.bak).map_err(|()| failed())?;
         rm(&list.files.sum).map_err(|()| failed())?;
+        rm(&list.files.plan).map_err(|()| failed())?;
         // Released before its file is deleted, which Windows needs.
         drop(held);
         rm(&list.lock).map_err(|()| failed())?;
@@ -426,6 +428,9 @@ impl Lists {
         }
         if from.files.sum.exists() {
             let _ = fs::rename(&from.files.sum, &to.files.sum);
+        }
+        if from.files.plan.exists() {
+            let _ = fs::rename(&from.files.plan, &to.files.plan);
         }
         drop(held);
         let _ = fs::remove_file(&from.lock);
@@ -604,6 +609,7 @@ mod tests {
         assert_eq!(l.lock, f.lists.dir.join(".Todo.md.lock"));
         assert_eq!(l.files.bak, f.lists.dir.join(".Todo.md.bak"));
         assert_eq!(l.files.sum, f.lists.dir.join(".Todo.md.sum"));
+        assert_eq!(l.files.plan, f.lists.dir.join(".Todo.md.plan"));
         assert_eq!(f.lists.list(b"Work").file(), f.lists.dir.join("Work.md"));
         assert_eq!(f.lists.default_name, b"Todo");
     }
@@ -809,6 +815,7 @@ mod tests {
         f.lists.add(b"Work").unwrap();
         fs::write(d.join(".Work.md.bak"), b"bak").unwrap();
         fs::write(d.join(".Work.md.sum"), b"sum").unwrap();
+        fs::write(d.join(".Work.md.plan"), b"2026-12-05\n").unwrap();
         fs::create_dir(d.join("Archive")).unwrap();
         fs::write(d.join("Archive").join("Work 2026.md"), b"a").unwrap();
         fs::write(d.join("Archive").join("Workshop 2026.md"), b"other").unwrap();
@@ -822,6 +829,7 @@ mod tests {
         assert!(d.join("Job.md").is_file() && !d.join("Work.md").exists());
         assert_eq!(fs::read(d.join(".Job.md.bak")).unwrap(), b"bak");
         assert_eq!(fs::read(d.join(".Job.md.sum")).unwrap(), b"sum");
+        assert_eq!(fs::read(d.join(".Job.md.plan")).unwrap(), b"2026-12-05\n");
         assert!(!d.join(".Work.md.lock").exists());
         assert!(d.join("Archive").join("Job 2026.md").is_file());
         assert!(d.join("Archive").join("Workshop 2026.md").is_file());
@@ -843,6 +851,7 @@ mod tests {
         f.lists.add(b"Job").unwrap();
         fs::write(d.join("Job.md"), b"## Today\n- [ ] a\n- [ ] b\n- [ ] c\n").unwrap();
         fs::write(d.join(".Job.md.bak"), b"").unwrap();
+        fs::write(d.join(".Job.md.plan"), b"2026-12-05\n").unwrap();
         assert_eq!(
             f.lists.remove(b"Todo", false, None).unwrap_err(),
             "Todo is your default list (TODO_FILE); it can't be deleted"
@@ -865,7 +874,7 @@ mod tests {
             )
         );
         assert!(!d.join("Job.md").exists() && !d.join(".Job.md.bak").exists());
-        assert!(!d.join(".Job.md.lock").exists());
+        assert!(!d.join(".Job.md.lock").exists() && !d.join(".Job.md.plan").exists());
         f.lists.add(b"Empty").unwrap();
         assert_eq!(
             f.lists.remove(b"Empty", false, None).unwrap(),

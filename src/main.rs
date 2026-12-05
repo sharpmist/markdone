@@ -21,7 +21,7 @@ use std::process::ExitCode;
 
 use complete::Complete;
 use config::{Settings, os_bytes};
-use doc::{Doc, Error as DocError, Tidied};
+use doc::{Doc, Error as DocError, Item, Tidied};
 use jira::Jira;
 use lists::{List, Lists, lossy};
 use lock::{Lock, What};
@@ -41,6 +41,7 @@ const USAGE: &str = r#"Usage:
   t reword <item> <text>    replace an open item's text, keeping its place
   t move <item> @<list>     move an item to another list, same section (alias: mv)
   t pick                    choose an item with fzf, mark done (alias: f)
+  t plan                    start the day: choose what Today holds, the rest goes to Later
   t edit                    open the list in $EDITOR           (alias: e)
   t undo                    undo the last change; run it again to redo
   t init [<path>]           create the list with its three headings (never overwrites)
@@ -558,6 +559,7 @@ fn run() -> R {
             out(&complete::items(&run.doc, &c, &given))
         }
         b"pick" | b"f" => pick_cmd(&run, &mut locks, &cutoff),
+        b"plan" => plan_cmd(&run, &mut locks, &cutoff, rest),
         b"edit" | b"e" => edit(run.list.file(), locks),
         _ => {
             eprintln!("t: unknown command '{}'", lossy(&cmd));
@@ -623,6 +625,153 @@ fn pick_cmd(run: &Run, locks: &mut Locks, cutoff: &str) -> R {
         .map_err(|_| format!("no open item {n} (or no '## Done' heading)"))?;
     run.save(&run.list, &doc)?;
     run.print(&[b"Done: ", text.as_slice()].concat())
+}
+
+/// The oldest fzf `t plan` works with: it needs the `load` event and the `pos(...)` action.
+const PLAN_FZF: (u32, u32) = (0, 36);
+
+/// The message when the list changed under `t plan` so that the choice no longer applies.
+const PLAN_CHANGED: &str =
+    "the list changed while fzf was open; nothing changed. Run t plan again.";
+
+/// `t plan`: chooses what Today holds (docs/designs/plan.md). On a terminal with fzf, every open
+/// item of Today and Later is offered, Today's selected, and what is selected when you confirm is
+/// Today; Ctrl-L empties Today. Otherwise every Today item moves to Later. Either way it's one
+/// write, and the day is recorded as the day the list was planned. Like `t pick`, it releases
+/// the lock while fzf is open, then locks, tidies and finds the items again before changing
+/// anything.
+fn plan_cmd(run: &Run, locks: &mut Locks, cutoff: &str, rest: &[Vec<u8>]) -> R {
+    if !rest.is_empty() {
+        return die("usage: t plan");
+    }
+    let items = run.doc.open_items();
+    let in_section =
+        |s: &[u8]| -> Vec<&Item> { items.iter().filter(|it| it.section == s).collect() };
+    let (today, later) = (in_section(b"Today"), in_section(b"Later"));
+    if today.is_empty() && later.is_empty() {
+        plan_recorded(run);
+        return run.print(format!("Nothing to plan; planned for {}.", run.today).as_bytes());
+    }
+    let fzf = pick::fzf().filter(|_| io::stdin().is_terminal() && io::stdout().is_terminal());
+    let Some(fzf) = fzf else {
+        if today.is_empty() {
+            plan_recorded(run);
+            return run.print(format!("Nothing in Today; planned for {}.", run.today).as_bytes());
+        }
+        let moves: Vec<(usize, &[u8])> = today.iter().map(|it| (it.n, &b"Later"[..])).collect();
+        return plan_apply(run, run.doc.clone(), &moves);
+    };
+    if let Some(v) = pick::fzf_version(&fzf)
+        && v < PLAN_FZF
+    {
+        return die(format!(
+            "t plan needs fzf {}.{} or later; yours is {}.{}",
+            PLAN_FZF.0, PLAN_FZF.1, v.0, v.1
+        ));
+    }
+    // Today's rows first, so selecting the first lines selects Today. What fzf shows is t list as
+    // printed to a pipe, as for t pick.
+    let shown: Vec<&Item> = today.iter().chain(&later).copied().collect();
+    let rows: Vec<Vec<u8>> = shown
+        .iter()
+        .map(|it| doc::row(it.n, &it.section, &it.text))
+        .collect();
+    let mut load = String::from("--bind=load:");
+    for i in 1..=today.len() {
+        load.push_str(&format!("pos({i})+toggle+"));
+    }
+    load.push_str("first");
+    let args = [
+        "--multi",
+        "--reverse",
+        "--expect=ctrl-l",
+        "--prompt=plan> ",
+        "--header=Selected is Today. Tab: select or deselect, Enter: confirm, Ctrl-L: empty Today, Esc: cancel",
+        load.as_str(),
+    ];
+    locks.release(&run.list.lock);
+    let choice = pick::run_fzf(&fzf, &args, &rows)?;
+    if choice.status != 0 {
+        return Err(Fail::Exit(choice.status.clamp(1, 255) as u8));
+    }
+    let mut lines = choice
+        .line
+        .split(|&b| b == b'\n')
+        .map(|l| l.strip_suffix(b"\r").unwrap_or(l));
+    let key = lines.next().unwrap_or_default();
+    let mut selected = Vec::new();
+    if key != b"ctrl-l" {
+        for line in lines.filter(|l| !l.is_empty()) {
+            let first = line
+                .split(|b| text::is_ascii_space(*b))
+                .find(|w| !w.is_empty())
+                .unwrap_or_default();
+            let n = doc::number(first).ok_or_else(|| {
+                format!(
+                    "could not read the item number from fzf's output: {}",
+                    lossy(line)
+                )
+            })?;
+            selected.push(n);
+        }
+    }
+    // What moves, by the numbers fzf showed: deselected Today items, then selected Later items.
+    let leaving = today.iter().filter(|it| !selected.contains(&it.n));
+    let joining = later.iter().filter(|it| selected.contains(&it.n));
+    let moving: Vec<(&Item, &[u8])> = leaving
+        .map(|it| (*it, &b"Later"[..]))
+        .chain(joining.map(|it| (*it, &b"Today"[..])))
+        .collect();
+
+    locks.take(&run.list.lock)?;
+    let doc = tidy(&run.lists, &run.list, &run.today, cutoff, run.jira.as_ref())?;
+    let mut moves = Vec::new();
+    for (it, to) in moving {
+        match pick::find_again(&doc, it.n, &it.text) {
+            pick::Found::Item(n) => moves.push((n, to)),
+            _ => return die(PLAN_CHANGED),
+        }
+    }
+    plan_apply(run, doc, &moves)
+}
+
+/// Makes `t plan`'s moves in one write, prints them, and records the day as planned.
+fn plan_apply(run: &Run, mut doc: Doc, moves: &[(usize, &[u8])]) -> R {
+    if moves.is_empty() {
+        plan_recorded(run);
+        return run.print(b"Today is unchanged.");
+    }
+    let moved = doc.move_many(moves).map_err(|e| match e {
+        DocError::NoHeading(s) => run.no_heading(&run.list, &s),
+        _ => PLAN_CHANGED.to_string(),
+    })?;
+    run.save(&run.list, &doc)?;
+    let numbers = |to: &[u8]| -> Vec<String> {
+        moves
+            .iter()
+            .zip(&moved)
+            .filter(|((_, t), _)| *t == to)
+            .map(|(_, (n, _))| n.to_string())
+            .collect()
+    };
+    let (to_later, to_today) = (numbers(b"Later"), numbers(b"Today"));
+    if !to_later.is_empty() {
+        run.print(format!("Moved to Later: {}", to_later.join(", ")).as_bytes())?;
+        run.print(format!("Bring back: t today {}", to_later.join(" ")).as_bytes())?;
+    }
+    if !to_today.is_empty() {
+        run.print(format!("Moved to Today: {}", to_today.join(", ")).as_bytes())?;
+    }
+    plan_recorded(run);
+    Ok(())
+}
+
+/// Records today as the day the list was planned; a failure is only a warning, since the list
+/// changed as asked.
+fn plan_recorded(run: &Run) {
+    if let Err(w) = store::set_planned(&run.list.files, &run.today) {
+        warn(&w);
+    }
 }
 
 /// The editor command: `EDITOR`, or the default (`nvim`; `notepad` on Windows) when it is unset
@@ -824,7 +973,24 @@ fn list_cmd(run: &Run, options: &[Vec<u8>]) -> R {
     for r in run.doc.rows(section) {
         run.print(&r)?;
     }
+    // On a terminal only, so scripts and agents reading t list never see it.
+    if io::stdout().is_terminal() {
+        let today_items = run.doc.open_items().iter().any(|it| it.section == b"Today");
+        let planned = store::planned(&run.list.files);
+        if let Some(r) = plan_reminder(planned.as_deref(), &run.today, today_items) {
+            eprintln!("{r}");
+        }
+    }
     Ok(())
+}
+
+/// The line `t list` adds on a terminal when Today has open items and the list was last planned
+/// (`planned`) before `today`. A list never planned gets none, so people who don't use `t plan`
+/// never see it.
+fn plan_reminder(planned: Option<&str>, today: &str, today_items: bool) -> Option<String> {
+    let planned = planned?;
+    (today_items && planned < today)
+        .then(|| format!("Today was last planned on {planned}. Run t plan to start the day."))
 }
 
 /// `t lists [--json]`, `t lists add|rm|rename …`.
@@ -927,5 +1093,25 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
         Err(Fail::Exit(code)) => ExitCode::from(code),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_reminder_only_for_planned_lists_not_planned_today() {
+        assert_eq!(
+            plan_reminder(Some("2026-12-04"), "2026-12-07", true).as_deref(),
+            Some("Today was last planned on 2026-12-04. Run t plan to start the day.")
+        );
+        assert_eq!(plan_reminder(Some("2026-12-07"), "2026-12-07", true), None);
+        assert_eq!(plan_reminder(Some("2026-12-04"), "2026-12-07", false), None);
+        assert_eq!(
+            plan_reminder(None, "2026-12-07", true),
+            None,
+            "never planned"
+        );
     }
 }

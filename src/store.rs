@@ -16,6 +16,8 @@ pub struct Files {
     pub bak: PathBuf,
     /// The checksum of what `t` last wrote.
     pub sum: PathBuf,
+    /// The date the list was last planned (`t plan`).
+    pub plan: PathBuf,
 }
 
 /// Writes `bytes` to `path` in place: opened with create, truncate and write, never replaced, so
@@ -92,6 +94,29 @@ pub fn save(files: &Files, bytes: &[u8]) -> Result<Option<String>, String> {
         )));
     }
     Ok(None)
+}
+
+/// The date the list was last planned, `YYYY-MM-DD`, from the start of its `.plan` file; `None`
+/// when the file is missing, unreadable or doesn't start with a date, as for a list never planned.
+pub fn planned(files: &Files) -> Option<String> {
+    let bytes = fs::read(&files.plan).ok()?;
+    let date = bytes.get(..10)?;
+    let shape = date.iter().enumerate().all(|(i, b)| match i {
+        4 | 7 => *b == b'-',
+        _ => b.is_ascii_digit(),
+    });
+    shape.then(|| String::from_utf8_lossy(date).into_owned())
+}
+
+/// Records `date` (`YYYY-MM-DD`) as the day the list was last planned, in its `.plan` file (in
+/// place, owner-only when new, like `.sum`).
+pub fn set_planned(files: &Files, date: &str) -> Result<(), String> {
+    write_in_place(&files.plan, format!("{date}\n").as_bytes(), true).map_err(|_| {
+        format!(
+            "could not write {}; t list may remind you to plan again",
+            files.plan.display()
+        )
+    })
 }
 
 /// Puts back the list as it was before `t`'s last write, through `save`, so a second undo redoes.
@@ -228,6 +253,7 @@ mod tests {
             file: dir.join("Todo.md"),
             bak: dir.join(".Todo.md.bak"),
             sum: dir.join(".Todo.md.sum"),
+            plan: dir.join(".Todo.md.plan"),
         }
     }
 
@@ -469,5 +495,21 @@ mod tests {
             archived_items(&adir.join("none"), b"Todo"),
             (vec![], vec![])
         );
+    }
+
+    #[test]
+    fn planned_date_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = files(dir.path());
+        assert_eq!(planned(&f), None, "never planned");
+        set_planned(&f, "2026-12-05").unwrap();
+        assert_eq!(fs::read(&f.plan).unwrap(), b"2026-12-05\n");
+        assert_eq!(planned(&f).as_deref(), Some("2026-12-05"));
+        fs::write(&f.plan, b"2026-12-04\r\n").unwrap();
+        assert_eq!(planned(&f).as_deref(), Some("2026-12-04"));
+        for junk in [&b""[..], b"yesterday\n", b"2026-1-05\n", b"2026/12/05\n"] {
+            fs::write(&f.plan, junk).unwrap();
+            assert_eq!(planned(&f), None, "{junk:?}");
+        }
     }
 }

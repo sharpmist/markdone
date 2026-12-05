@@ -221,7 +221,8 @@ position, archive before rewrite, undo before tidy, and the names and places of 
 The hidden files are named after the list's full file name: for `Todo.md` they are
 `.Todo.md.lock`, `.Todo.md.bak` and `.Todo.md.sum`, next to it. (`bin/EGM.md` says
 `.<list name>.lock` in one place; the code uses the file name.) `.current` and `.lists.lock` are
-in the lists folder; archives are `Archive/<list> <year>.md`.
+in the lists folder; archives are `Archive/<list> <year>.md`. (Added later: `.Todo.md.plan`, the
+date `t plan` last planned the list; see [plan.md](./plan.md).)
 
 These messages are not in `bin/EGM.md` but are kept as in 0.3.0: `Moved to <list> (<section>) as
 <n>: <text>`, `Created the list <name>; use it with t @<name> … or t use <name>`, `Deleted the

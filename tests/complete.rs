@@ -9,7 +9,7 @@ fn commands_one_tab_separated_line_each() {
     let out = s.t(&["commands"]);
     assert_eq!(out.status, 0);
     let lines: Vec<&str> = out.stdout.lines().collect();
-    assert_eq!(lines.len(), 27);
+    assert_eq!(lines.len(), 28);
     assert!(lines.iter().all(|l| l.matches('\t').count() == 1));
     assert!(lines.contains(
         &"add \"\"\tadd \"<text>\"           Add an item to Today                       e.g. t add \"Retest logout fix PROJ-123\""

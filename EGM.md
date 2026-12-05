@@ -81,6 +81,8 @@ The only coupling between the two components is the output of `t commands` and
   write, kept in `.<list file>.sum`.
 - A hidden, empty lock file, `.<list file>.lock`, sits next to the list; `t` holds a lock on it
   while it runs.
+- A hidden `.<list file>.plan` next to the list holds the date `t plan` last planned it; `t list`
+  reads it for its reminder.
 - `t init` may write a `TODO_FILE` line to the config file, after asking in a terminal, and reads
   Obsidian's list of vaults.
 - No network access.
