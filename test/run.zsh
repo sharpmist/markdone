@@ -445,24 +445,43 @@ run_plan() { # <fzf's output> [command to run while fzf is open]
 }
 plan_of() { print -r -- "${TODO_FILE:h}/.${TODO_FILE:t}.plan"; }
 ABCD=$'## Today\n- [ ] A\n- [ ] B\n\n## Later\n- [ ] C\n- [ ] D\n\n## Done\n'
+# The row t plan keeps selected above the items, so fzf's Enter never returns the item under the
+# cursor instead of an empty selection.
+KEEP='  -  (keep this line selected: what else is selected is Today)'
 
 fresh "$ABCD"
-run_plan '\n  1  Today  A'
+run_plan "\n$KEEP\n  1  Today  A"
 check "plan: fzf gets every item, Today's selected" \
-  "--multi|--expect=ctrl-l|--bind=load:pos(1)+toggle+pos(2)+toggle+first" \
+  "--multi|--expect=ctrl-l|--bind=load:pos(1)+toggle+pos(2)+toggle+pos(3)+toggle+first" \
   "$(grep -E -e '^--(multi|expect|bind)' "$dir/args" | paste -sd'|' -)"
 check "plan: a deselected Today item moves to Later" \
   $'0|Moved to Later: 4\nBring back: t today 4|## Today\n- [ ] A\n\n## Later\n- [ ] C\n- [ ] D\n- [ ] B\n\n## Done' "$rc|$out|$(file)"
 check "plan: the day is recorded" "$today" "$(<"$(plan_of)")"
 
 fresh "$ABCD"
-run_plan '\n  1  Today  A\n  2  Today  B\n  3  Later  C'
+run_plan "\n$KEEP\n  1  Today  A\n  2  Today  B\n  3  Later  C"
 check "plan: a selected Later item moves to Today" \
   $'0|Moved to Today: 3|## Today\n- [ ] A\n- [ ] B\n- [ ] C\n\n## Later\n- [ ] D\n\n## Done' "$rc|$out|$(file)"
 
 fresh "$ABCD"
-run_plan '\n  1  Today  A\n  2  Today  B'
+run_plan "\n$KEEP\n  1  Today  A\n  2  Today  B"
 check "plan: nothing changed" "0|Today is unchanged.|$ABCD" "$rc|$out|$(file)"$'\n'
+
+fresh "$ABCD"
+run_plan "\n$KEEP"
+check "plan: everything deselected empties Today, and nothing joins it" \
+  $'0|Moved to Later: 3, 4\nBring back: t today 3 4|## Today\n\n## Later\n- [ ] C\n- [ ] D\n- [ ] A\n- [ ] B\n\n## Done' "$rc|$out|$(file)"
+
+LATER_ONLY=$'## Today\n\n## Later\n- [ ] C\n- [ ] D\n\n## Done\n'
+fresh "$LATER_ONLY"
+run_plan "\n$KEEP"
+check "plan: Enter on an empty Today changes nothing" "0|Today is unchanged.|$LATER_ONLY" "$rc|$out|$(file)"$'\n'
+check "plan: an empty Today still gets the keep row selected" "--bind=load:pos(1)+toggle+first" "$(grep -e '^--bind' "$dir/args")"
+
+fresh "$ABCD"
+run_plan '\n  1  Today  A\n  2  Today  B'
+check "plan: the keep row deselected, nothing changes" \
+  "1|t: the first line in fzf was deselected, so t can't tell what you chose; nothing changed. Run t plan again and keep it selected.|$ABCD" "$rc|$out|$(file)"$'\n'
 
 fresh "$ABCD"
 run_plan 'ctrl-l\n  1  Today  A'
@@ -474,18 +493,18 @@ run_plan ''
 [[ ! -e $(plan_of) ]]; check "plan: cancelling fzf changes nothing, records nothing" "130|$ABCD|0" "$rc|$(file)"$'\n'"|$?"
 
 fresh "$ABCD"
-run_plan '\n  1  Today  A' '"$T_TRYLOCK" "$T_LOCK" >"$T_LOCK.state"; "$T_BIN" add New'
+run_plan "\n$KEEP\n  1  Today  A" '"$T_TRYLOCK" "$T_LOCK" >"$T_LOCK.state"; "$T_BIN" add New'
 check "plan: the lock is free while fzf is open" free "$(<"$(lock_of).state")"
 check "plan: an item added while fzf was open stays" \
   $'0|## Today\n- [ ] A\n- [ ] New\n\n## Later\n- [ ] C\n- [ ] D\n- [ ] B\n\n## Done' "$rc|$(file)"
 
 fresh "$ABCD"
-run_plan '\n  1  Today  A' '"$T_BIN" rm B'
+run_plan "\n$KEEP\n  1  Today  A" '"$T_BIN" rm B'
 check "plan: an item to move removed while fzf was open" \
   $'1|t: the list changed while fzf was open; nothing changed. Run t plan again.|## Today\n- [ ] A\n\n## Later\n- [ ] C\n- [ ] D\n\n## Done' "$rc|$out|$(file)"
 
 fresh "$ABCD"
-FZF_VERSION='0.35.1 (old)' run_plan '\n  1  Today  A'
+FZF_VERSION='0.35.1 (old)' run_plan "\n$KEEP\n  1  Today  A"
 check "plan: an fzf too old is refused" "1|t: t plan needs fzf 0.36 or later; yours is 0.35|$ABCD" "$rc|$out|$(file)"$'\n'
 
 # The reminder: on a terminal, for a list planned before today with items in Today.

@@ -630,6 +630,14 @@ fn pick_cmd(run: &Run, locks: &mut Locks, cutoff: &str) -> R {
 /// The oldest fzf `t plan` works with: it needs the `load` event and the `pos(...)` action.
 const PLAN_FZF: (u32, u32) = (0, 36);
 
+/// The row `t plan` puts above the items in fzf, selected at start. fzf's Enter returns the item
+/// under the cursor when nothing is selected, which `t plan` couldn't tell from that item being
+/// selected; with this row always selected, it never does.
+const PLAN_KEEP_ROW: &[u8] = b"  -  (keep this line selected: what else is selected is Today)";
+
+/// The message when the row above was deselected, so what was chosen can't be told.
+const PLAN_KEEP_DESELECTED: &str = "the first line in fzf was deselected, so t can't tell what you chose; nothing changed. Run t plan again and keep it selected.";
+
 /// The message when the list changed under `t plan` so that the choice no longer applies.
 const PLAN_CHANGED: &str =
     "the list changed while fzf was open; nothing changed. Run t plan again.";
@@ -669,15 +677,14 @@ fn plan_cmd(run: &Run, locks: &mut Locks, cutoff: &str, rest: &[Vec<u8>]) -> R {
             PLAN_FZF.0, PLAN_FZF.1, v.0, v.1
         ));
     }
-    // Today's rows first, so selecting the first lines selects Today. What fzf shows is t list as
-    // printed to a pipe, as for t pick.
+    // The keep row, then Today's rows, so selecting the first lines selects it and Today. What fzf
+    // shows is t list as printed to a pipe, as for t pick.
     let shown: Vec<&Item> = today.iter().chain(&later).copied().collect();
-    let rows: Vec<Vec<u8>> = shown
-        .iter()
-        .map(|it| doc::row(it.n, &it.section, &it.text))
+    let rows: Vec<Vec<u8>> = std::iter::once(PLAN_KEEP_ROW.to_vec())
+        .chain(shown.iter().map(|it| doc::row(it.n, &it.section, &it.text)))
         .collect();
     let mut load = String::from("--bind=load:");
-    for i in 1..=today.len() {
+    for i in 1..=today.len() + 1 {
         load.push_str(&format!("pos({i})+toggle+"));
     }
     load.push_str("first");
@@ -701,7 +708,11 @@ fn plan_cmd(run: &Run, locks: &mut Locks, cutoff: &str, rest: &[Vec<u8>]) -> R {
     let key = lines.next().unwrap_or_default();
     let mut selected = Vec::new();
     if key != b"ctrl-l" {
-        for line in lines.filter(|l| !l.is_empty()) {
+        let lines: Vec<&[u8]> = lines.filter(|l| !l.is_empty()).collect();
+        if !lines.contains(&PLAN_KEEP_ROW) {
+            return die(PLAN_KEEP_DESELECTED);
+        }
+        for line in lines.into_iter().filter(|l| *l != PLAN_KEEP_ROW) {
             let first = line
                 .split(|b| text::is_ascii_space(*b))
                 .find(|w| !w.is_empty())

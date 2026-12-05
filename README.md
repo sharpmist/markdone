@@ -102,7 +102,8 @@ are one text reference, as for the other commands.
 
 `t plan` starts the day. On a terminal with fzf it offers every open item of Today and Later,
 Today's already selected: what is selected when you press Enter is Today, so deselect what should
-wait (Tab) and select what should join it. Ctrl-L empties Today; Esc changes nothing. Without fzf,
+wait (Tab) and select what should join it. Keep the first line, which isn't an item, selected:
+with it, deselecting everything means an empty Today. Ctrl-L empties Today; Esc changes nothing. Without fzf,
 or when it isn't run on a terminal, every Today item moves to Later and `t` prints the
 `t today …` command that brings them back. It is one change, so `t undo` reverses it, and it needs
 fzf 0.36 or later. Once you've planned a list, `t list` on a terminal reminds you when it hasn't
