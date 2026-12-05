@@ -100,8 +100,14 @@ None left. Decided (#34):
    - Enter: selected Today items stay; deselected Today items move to Later; selected Later items
      move to Today.
    - Ctrl-L: Today ends up empty: every Today item moves to Later, and no Later item moves (fzf's
-     `--expect`). This is the way to keep nothing, because fzf with nothing selected accepts the
-     item under the cursor.
+     `--expect`).
+   - Above the items is a row that isn't one, `  -  (keep this line selected: what else is
+     selected is Today)`, selected at start and ignored in fzf's output. fzf's Enter returns the
+     item under the cursor when nothing is selected, which can't be told from that item being
+     selected; with this row selected there is always a selection, so deselecting every item, or
+     Enter on an empty Today, means an empty Today. If the row is missing from fzf's output, `t`
+     changes nothing and says so (#39; the first version had no such row, and Enter with nothing
+     selected moved the item under the cursor).
    - Esc: nothing changes and the date isn't recorded; `t` exits with fzf's status, as `t pick`
      does.
    - After fzf closes, lock and tidy again and find each item that is to move again by its text
@@ -127,8 +133,8 @@ None left. Decided (#34):
 `load` binding that selects Today's lines. With `--expect`, fzf's first output line is the key
 pressed (empty for Enter).
 
-Today's rows come first, so the binding selects the first *k* lines:
-`--bind=load:pos(1)+toggle+pos(2)+toggle+…+pos(k)+toggle+first`. `--reverse` shows them top-down,
+The keep row and Today's rows come first, so the binding selects the first *k* + 1 lines:
+`--bind=load:pos(1)+toggle+pos(2)+toggle+…+pos(k+1)+toggle+first`. `--reverse` shows them top-down,
 as `t list` does.
 
 fzf added the `load` event and the `pos(...)` action in 0.36.0, so that is the
@@ -197,6 +203,7 @@ item matching "logout fix".
 | `t plan`, nothing moved | `Today is unchanged.` |
 | `t plan`, no open items | `Nothing to plan; planned for 2026-12-05.` |
 | `t plan` without fzf, Today empty | `Nothing in Today; planned for 2026-12-05.` |
+| keep row deselected | `t: the first line in fzf was deselected, so t can't tell what you chose; nothing changed. Run t plan again and keep it selected.` |
 | list changed while fzf was open | `t: the list changed while fzf was open; nothing changed. Run t plan again.` |
 | old fzf | `t: t plan needs fzf 0.36 or later; yours is 0.35` (exit 1, nothing changed) |
 | date not written | `t: could not write <path>; t list may remind you to plan again` (warning) |

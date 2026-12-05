@@ -195,10 +195,12 @@ Commands, dispatched in 0.3.0's order by `[main:run]`:
   that text; none, or several and none at the number, stops with 0.3.0's messages.
 - **Planning.** `t plan` takes no arguments and works on Today and Later. On a terminal (stdin
   and stdout) with fzf 0.36 or later (older: an error, nothing changed), fzf gets the unstyled
-  rows of Today's items, then Later's, with Today's selected (`--multi`, a `load` binding of
-  `pos(<n>)+toggle` steps) and `--expect=ctrl-l`; the lock is released while it is open, and a
-  cancelled fzf ends the run with fzf's status. What is selected when confirmed is Today; Ctrl-L
-  empties Today. Then the lock is taken again, the list tidied again, and each item to move found
+  rows of Today's items, then Later's, below a keep row that isn't an item, with the keep row and
+  Today's selected (`--multi`, a `load` binding of `pos(<n>)+toggle` steps) and
+  `--expect=ctrl-l`; the lock is released while it is open, and a cancelled fzf ends the run with
+  fzf's status. What is selected when confirmed, apart from the keep row, is Today; Ctrl-L empties
+  Today. The keep row means fzf always has a selection, so it never returns the item under the
+  cursor instead; when it's missing from fzf's output, nothing changes (an error). Then the lock is taken again, the list tidied again, and each item to move found
   again by its text (as for picking); one that is gone or ambiguous stops with `the list changed
   while fzf was open; nothing changed. Run t plan again.` Otherwise every Today item moves to
   Later. Items leaving Today go to the end of Later, in order; items joining Today go to the end
