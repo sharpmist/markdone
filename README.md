@@ -66,10 +66,12 @@ t add [--later] <text>    add an item to Today, or to Later  (alias: a; -l = --l
 t done <item>             mark an item done                  (alias: d)
 t today <item>            move an item from Later to Today   (alias: promote)
 t later <item>            move an item from Today to Later   (alias: demote)
+t today|later <n> <n>...  move several items, by number, in one change
 t rm <item>               remove an open item                (alias: remove)
 t reword <item> <text>    replace an open item's text, keeping its place
 t move <item> @<list>     move an item to another list, same section (alias: mv)
 t pick                    choose an item with fzf, mark done (alias: f)
+t plan                    start the day: choose what Today holds, the rest goes to Later
 t edit                    open the list in $EDITOR           (alias: e)
 t undo                    undo the last change; run it again to redo
 t init [<path>]           create the list with its three headings (never overwrites)
@@ -93,6 +95,22 @@ it, ignoring case, such as `t done "logout fix"` or `t done PROJ-123`. Text is m
 item as `t list` shows it in a terminal, so a link counts by its text and its URL never matches. If
 the text matches several items, `t` lists them and changes nothing. A reference made only of digits
 is always a number.
+
+`t today` and `t later` take several items when every one is a number, as in `t today 3 4 5`;
+they move in the order given, in one change, or none does. Several words that aren't all numbers
+are one text reference, as for the other commands.
+
+`t plan` starts the day. On a terminal with fzf it offers every open item of Today and Later,
+Today's already selected: what is selected when you press Enter is Today, so deselect what should
+wait (Tab) and select what should join it. Ctrl-L empties Today; Esc changes nothing. Without fzf,
+or when it isn't run on a terminal, every Today item moves to Later and `t` prints the
+`t today …` command that brings them back. It is one change, so `t undo` reverses it, and it needs
+fzf 0.36 or later. Once you've planned a list, `t list` on a terminal reminds you when it hasn't
+been planned today:
+
+```
+Today was last planned on 2026-12-04. Run t plan to start the day.
+```
 
 For `t reword`, the first argument names the item and the rest is the new text, so quote an item
 given as text with spaces: `t reword "logout" "Retest logout fix"`.

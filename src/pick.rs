@@ -57,7 +57,29 @@ pub fn fzf() -> Option<PathBuf> {
     find_program(Path::new("fzf"))
 }
 
-/// What fzf returned: its exit status, as a shell reports it, and the chosen line.
+/// fzf's version as (major, minor), from `fzf --version` (`0.71.0 (Homebrew)`); `None` when it
+/// can't be run or read.
+pub fn fzf_version(fzf: &Path) -> Option<(u32, u32)> {
+    let out = Command::new(fzf)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    parse_version(&out.stdout)
+}
+
+/// The (major, minor) at the start of a version string such as `0.71.0 (Homebrew)`.
+fn parse_version(text: &[u8]) -> Option<(u32, u32)> {
+    let text = std::str::from_utf8(text).ok()?;
+    let mut parts = text.split_whitespace().next()?.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    Some((major, minor))
+}
+
+/// What fzf returned: its exit status, as a shell reports it, and what it printed, without the
+/// final line ending (the chosen line; with `--multi` or `--expect`, several lines).
 pub struct Choice {
     pub status: i32,
     pub line: Vec<u8>,
@@ -144,6 +166,15 @@ mod tests {
         assert_eq!(find_again(&doc, 2, b"C"), Found::Item(4), "numbers shifted");
         assert_eq!(find_again(&doc, 2, b"gone"), Found::Gone);
         assert_eq!(find_again(&doc, 2, b"same"), Found::Ambiguous(2));
+    }
+
+    #[test]
+    fn fzf_versions() {
+        assert_eq!(parse_version(b"0.71.0 (Homebrew)\n"), Some((0, 71)));
+        assert_eq!(parse_version(b"0.36.0 (devel)"), Some((0, 36)));
+        assert_eq!(parse_version(b"1.2\n"), Some((1, 2)));
+        assert_eq!(parse_version(b"fzf\n"), None);
+        assert_eq!(parse_version(b""), None);
     }
 
     #[test]

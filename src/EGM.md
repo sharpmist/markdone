@@ -24,6 +24,7 @@ Commands, dispatched in 0.3.0's order by `[main:run]`:
 | `t move <item> @<list>` | `[main:run]`: both lists locked in path order and tidied |
 | `t undo` | `[store:undo]`, before tidy |
 | `t pick` | `[main:pick_cmd]`, `[pick:run_fzf]`, `[pick:find_again]` |
+| `t plan` | `[main:plan_cmd]`, `[pick:fzf_version]`, `[pick:run_fzf]`, `[pick:find_again]`, `[doc:Doc::move_many]` |
 | `t edit` | `[main:edit]` |
 | `t use` (no name) | `[main:use_cmd]` with fzf |
 | `t @<list> <command>` | the command on that list (`[lists:Lists::find]`) |
@@ -49,7 +50,9 @@ Commands, dispatched in 0.3.0's order by `[main:run]`:
   `PATHEXT` extension on Windows.
 - `[pick:fzf]`, `[pick:run_fzf]` (`[pick:Choice]`): finding and running fzf; its status as a
   shell reports it (`[pick:status_code]`).
-- `[pick:find_again]` (`[pick:Found]`): the item `t pick` chose, found again by its text.
+- `[pick:fzf_version]`: fzf's (major, minor) from `fzf --version`, for `t plan`.
+- `[pick:find_again]` (`[pick:Found]`): an item `t pick` or `t plan` chose, found again by its
+  text.
 
 ### `complete.rs`: Tab completion data
 
@@ -57,7 +60,8 @@ Commands, dispatched in 0.3.0's order by `[main:run]`:
   example>`, the same table as 0.3.0's.
 - `[complete:words]`: what Tab offers after `t <words> ` (`[complete:Complete]`): printed at once,
   or a list's items, which the caller offers after locking and tidying that list.
-- `[complete:items]`: the open items an item command can take.
+- `[complete:items]`: the open items an item command can take; after `today` or `later` and item
+  numbers, the items not named yet.
 - `[complete:ITEM_CMDS]`: the commands that take an `<item>`.
 
 ### `text.rs`: pure text helpers
@@ -116,7 +120,8 @@ Commands, dispatched in 0.3.0's order by `[main:run]`:
 
 ### `store.rs`: saving, undo, archives
 
-- `[store:Files]`: a list's file, backup and checksum file.
+- `[store:Files]`: a list's file, backup, checksum file and planned-date file.
+- `[store:planned]`, `[store:set_planned]`: the date the list was last planned (`t plan`).
 - `[store:save]`: rewrites a list with backup and checksum.
 - `[store:undo]`: restores the backup when the list still matches the checksum.
 - `[store:archive]`, `[store:archive_file]`: appends archived lines to `<list> <year>.md`.
@@ -188,6 +193,22 @@ Commands, dispatched in 0.3.0's order by `[main:run]`:
   the run with fzf's status. Then the lock is taken again, the list tidied again, and the chosen
   item found by its exact text: at the chosen number if unchanged, else the only open item with
   that text; none, or several and none at the number, stops with 0.3.0's messages.
+- **Planning.** `t plan` takes no arguments and works on Today and Later. On a terminal (stdin
+  and stdout) with fzf 0.36 or later (older: an error, nothing changed), fzf gets the unstyled
+  rows of Today's items, then Later's, with Today's selected (`--multi`, a `load` binding of
+  `pos(<n>)+toggle` steps) and `--expect=ctrl-l`; the lock is released while it is open, and a
+  cancelled fzf ends the run with fzf's status. What is selected when confirmed is Today; Ctrl-L
+  empties Today. Then the lock is taken again, the list tidied again, and each item to move found
+  again by its text (as for picking); one that is gone or ambiguous stops with `the list changed
+  while fzf was open; nothing changed. Run t plan again.` Otherwise every Today item moves to
+  Later. Items leaving Today go to the end of Later, in order; items joining Today go to the end
+  of Today, in order; one write. It prints `Moved to Later: <numbers>` and `Bring back: t today
+  <numbers>`, `Moved to Today: <numbers>`, or `Today is unchanged.` (`Nothing to plan`/`Nothing
+  in Today; planned for <date>.` when there is nothing to move). Except when cancelled or
+  refused, it records today in `.<list file>.plan`; a failure there is a warning.
+- **Reminder.** `t list` (open items, not `--json`), only when stdout is a terminal, adds `Today
+  was last planned on <date>. Run t plan to start the day.` on stderr when Today has open items
+  and the list's planned date is before today. A list with no readable date gets none.
 - **`t use` alone** needs a terminal on stdin and stdout and fzf; it offers the `t lists` lines
   and passes fzf's status through when cancelled.
 - **Editing.** The editor is `EDITOR` (empty or unset: `nvim`, `notepad` on Windows); a value
@@ -207,6 +228,10 @@ Commands, dispatched in 0.3.0's order by `[main:run]`:
   `- [X] ` and indented items are ordinary lines.
 - **Insert position.** At the end of the first section with the name, after its last non-blank
   line (blank: only spaces and tabs).
+- **Several items.** `t today` and `t later` with two or more words, all numbers, move each item
+  (`move_many`), in the order given, to the end of the section, in one write; a repeated number,
+  a number that isn't an open item or one already in the section moves nothing. Otherwise the
+  words join into one reference.
 - **Done.** `finish` writes `- [x] <today> <text>` directly under the first `## Done` and fails
   when the item, its text or the heading is missing.
 - **Tidy.** Links Jira keys on `- [ ] ` and `- [x] ` lines; gives today's date to done items whose
@@ -280,6 +305,7 @@ Commands, dispatched in 0.3.0's order by `[main:run]`:
 - `[lists:Lists]` creates, deletes and renames list files, their hidden files and archives,
   writes or deletes `.current`, creates `.lists.lock`, and moves old archives.
 - `[store:save]` writes the list, its backup and its checksum file; `[store:undo]` the same;
+  `[store:set_planned]` writes the planned-date file;
   `[store:archive]` creates the archive folder and creates or appends to archive files.
 - `[text:styled_stdout]` on Windows may switch the console to escape-sequence mode.
 - `[main:out]` writes to stdout; errors and warnings go to stderr.

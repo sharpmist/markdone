@@ -9,7 +9,7 @@ fn commands_one_tab_separated_line_each() {
     let out = s.t(&["commands"]);
     assert_eq!(out.status, 0);
     let lines: Vec<&str> = out.stdout.lines().collect();
-    assert_eq!(lines.len(), 27);
+    assert_eq!(lines.len(), 28);
     assert!(lines.iter().all(|l| l.matches('\t').count() == 1));
     assert!(lines.contains(
         &"add \"\"\tadd \"<text>\"           Add an item to Today                       e.g. t add \"Retest logout fix PROJ-123\""
@@ -82,6 +82,23 @@ fn complete_items_by_command() {
         s.t(&["complete", "reword"]).stdout,
         "1 \"\"\t  1  Today  Buy milk PROJ-1\n2 \"\"\t  2  Later  Someday\n"
     );
+}
+
+#[test]
+fn complete_more_items_after_numbers() {
+    let s = Sandbox::new("## Today\n- [ ] A\n\n## Later\n- [ ] B\n- [ ] C\n- [ ] D\n\n## Done\n");
+    assert_eq!(
+        s.t(&["complete", "today", "3"]).stdout,
+        "2\t  2  Later  B\n4\t  4  Later  D\n"
+    );
+    assert_eq!(
+        s.t(&["complete", "@Todo", "promote", "2", "4"]).stdout,
+        "3\t  3  Later  C\n"
+    );
+    assert_eq!(s.t(&["complete", "later", "1"]).stdout, "");
+    // After text, or after a command that takes one item, nothing.
+    assert_eq!(s.t(&["complete", "today", "milk"]).stdout, "");
+    assert_eq!(s.t(&["complete", "done", "1"]).stdout, "");
 }
 
 #[test]

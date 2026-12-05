@@ -1,7 +1,7 @@
 # Start the day with `t plan`
 
 *   **Author:** sharpmist
-*   **Status:** Proposed
+*   **Status:** Implemented
 *   **Date:** 2026-12-05
 *   **Issue:** #34
 
@@ -123,21 +123,23 @@ None left. Decided (#34):
 
 ### fzf
 
-`run_fzf` returns one line now. It gains a way to return every selected line (split on newlines),
-and the plan call passes `--multi`, `--expect ctrl-l`, a prompt, a header naming the keys, and a
+`run_fzf` returns everything fzf printed; `t plan` splits it into lines. The plan call passes `--multi`, `--expect ctrl-l`, a prompt, a header naming the keys, and a
 `load` binding that selects Today's lines. With `--expect`, fzf's first output line is the key
 pressed (empty for Enter).
 
-Today's rows come first, as in `t list`, so the binding selects the first *k* lines (for example
-`load:toggle+down+…+toggle+first`, with *k* toggles). The exact binding is checked against fzf
-while implementing and written here.
+Today's rows come first, so the binding selects the first *k* lines:
+`--bind=load:pos(1)+toggle+pos(2)+toggle+…+pos(k)+toggle+first`. `--reverse` shows them top-down,
+as `t list` does.
 
-These bindings need a recent fzf. `t plan` reads `fzf --version` and, when it is older than the
-oldest version that supports them, stops with `t plan needs fzf <version> or later; yours is
-<version>`, changing nothing. Moving every item instead would surprise someone at a terminal who
+fzf added the `load` event and the `pos(...)` action in 0.36.0, so that is the
+oldest version `t plan` works with.
+
+`t plan` reads `fzf --version` and, when it is older than 0.36, stops with `t plan needs fzf 0.36
+or later; yours is <version>`, changing nothing. A version it can't read is tried anyway: an fzf
+that doesn't understand the binding exits with an error, and `t plan` passes its status through,
+changing nothing. Moving every item instead would surprise someone at a terminal who
 expected to choose; opening fzf with nothing selected would make the selection mean something
-different depending on the fzf version. The exact version is checked while implementing and
-written here.
+different depending on the fzf version.
 
 ### The planned date
 
@@ -147,7 +149,7 @@ comes from `Lists::list` with the others (a `plan` field next to `bak` and `sum`
 renames it and `t lists rm` deletes it, as they do the backup.
 
 - `t plan` writes it after the list is saved (or when there was nothing to plan). If writing
-  fails, `t` warns (`could not write <path>; t list will keep reminding you`) and still succeeds:
+  fails, `t` warns (`could not write <path>; t list may remind you to plan again`) and still succeeds:
   the list changed as asked.
 - A missing or unreadable file means "never planned": no reminder.
 - `t undo` doesn't touch it.
@@ -196,10 +198,11 @@ item matching "logout fix".
 | `t plan`, no open items | `Nothing to plan; planned for 2026-12-05.` |
 | `t plan` without fzf, Today empty | `Nothing in Today; planned for 2026-12-05.` |
 | list changed while fzf was open | `t: the list changed while fzf was open; nothing changed. Run t plan again.` |
-| old fzf | `t: t plan needs fzf 0.x or later; yours is 0.y` (exit 1, nothing changed) |
-| date not written | `t: could not write <path>; t list will keep reminding you` (warning) |
+| old fzf | `t: t plan needs fzf 0.36 or later; yours is 0.35` (exit 1, nothing changed) |
+| date not written | `t: could not write <path>; t list may remind you to plan again` (warning) |
 | `t today 3 3` | `t: item 3 is given twice` |
-| `t today 3 9`, 9 not open | `t: no open item 9` (nothing moved) |
+| `t today 3 9`, 9 not open | `t: no open item 9; nothing moved` |
+| `t today 3 1`, 1 in Today | `t: item 1 is already in Today; nothing moved` |
 
 ### Documentation and contracts
 

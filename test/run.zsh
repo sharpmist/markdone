@@ -420,5 +420,83 @@ buf=; for i in {1..400}; do while zpty -r -t TU chunk 2>/dev/null; do buf+=$chun
 zpty -d TU; buf=${buf//$'\r'/}
 check "use alone in a terminal picks a list with fzf" "Now using Work (1 open)|<rc=0>" "${(j:|:)${(f)buf}}"
 
+# --- plan, on a terminal with fzf ---
+# A fake fzf for t plan: prints $FZF_VERSION for --version; otherwise saves its arguments to
+# $PLAN_ARGS, runs $PLAN_DURING (as if another run happened while fzf was open), then prints
+# $PLAN_OUT (printf %b: the --expect key line, then the selected lines), or exits 130 like a
+# cancelled fzf when it's empty. t plan uses fzf only when stdin and stdout are a terminal.
+planbin=$(mktemp -d); dirs+=$planbin
+cat >"$planbin/fzf" <<'EOS'
+#!/bin/sh
+[ "$1" = --version ] && { echo "${FZF_VERSION:-0.71.0 (fake)}"; exit 0; }
+printf '%s\n' "$@" >"$PLAN_ARGS"
+cat >/dev/null
+[ -n "$PLAN_DURING" ] && eval "$PLAN_DURING" >/dev/null 2>&1
+[ -n "$PLAN_OUT" ] || exit 130
+printf '%b\n' "$PLAN_OUT"
+EOS
+chmod +x "$planbin/fzf"
+run_plan() { # <fzf's output> [command to run while fzf is open]
+  PATH="$planbin:$PATH" PLAN_ARGS="$dir/args" PLAN_OUT="$1" PLAN_DURING="$2" T_BIN="$T_BIN" \
+    T_LOCK="$(lock_of)" T_TRYLOCK="$lockbin/trylock" python3 -I -c \
+    'import os,pty,sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))' \
+    "$T_BIN" plan </dev/null >"$dir/out"; rc=$?
+  out=$(tr -d '\r' <"$dir/out")
+}
+plan_of() { print -r -- "${TODO_FILE:h}/.${TODO_FILE:t}.plan"; }
+ABCD=$'## Today\n- [ ] A\n- [ ] B\n\n## Later\n- [ ] C\n- [ ] D\n\n## Done\n'
+
+fresh "$ABCD"
+run_plan '\n  1  Today  A'
+check "plan: fzf gets every item, Today's selected" \
+  "--multi|--expect=ctrl-l|--bind=load:pos(1)+toggle+pos(2)+toggle+first" \
+  "$(grep -E -e '^--(multi|expect|bind)' "$dir/args" | paste -sd'|' -)"
+check "plan: a deselected Today item moves to Later" \
+  $'0|Moved to Later: 4\nBring back: t today 4|## Today\n- [ ] A\n\n## Later\n- [ ] C\n- [ ] D\n- [ ] B\n\n## Done' "$rc|$out|$(file)"
+check "plan: the day is recorded" "$today" "$(<"$(plan_of)")"
+
+fresh "$ABCD"
+run_plan '\n  1  Today  A\n  2  Today  B\n  3  Later  C'
+check "plan: a selected Later item moves to Today" \
+  $'0|Moved to Today: 3|## Today\n- [ ] A\n- [ ] B\n- [ ] C\n\n## Later\n- [ ] D\n\n## Done' "$rc|$out|$(file)"
+
+fresh "$ABCD"
+run_plan '\n  1  Today  A\n  2  Today  B'
+check "plan: nothing changed" "0|Today is unchanged.|$ABCD" "$rc|$out|$(file)"$'\n'
+
+fresh "$ABCD"
+run_plan 'ctrl-l\n  1  Today  A'
+check "plan: Ctrl-L empties Today" \
+  $'0|Moved to Later: 3, 4\nBring back: t today 3 4|## Today\n\n## Later\n- [ ] C\n- [ ] D\n- [ ] A\n- [ ] B\n\n## Done' "$rc|$out|$(file)"
+
+fresh "$ABCD"
+run_plan ''
+[[ ! -e $(plan_of) ]]; check "plan: cancelling fzf changes nothing, records nothing" "130|$ABCD|0" "$rc|$(file)"$'\n'"|$?"
+
+fresh "$ABCD"
+run_plan '\n  1  Today  A' '"$T_TRYLOCK" "$T_LOCK" >"$T_LOCK.state"; "$T_BIN" add New'
+check "plan: the lock is free while fzf is open" free "$(<"$(lock_of).state")"
+check "plan: an item added while fzf was open stays" \
+  $'0|## Today\n- [ ] A\n- [ ] New\n\n## Later\n- [ ] C\n- [ ] D\n- [ ] B\n\n## Done' "$rc|$(file)"
+
+fresh "$ABCD"
+run_plan '\n  1  Today  A' '"$T_BIN" rm B'
+check "plan: an item to move removed while fzf was open" \
+  $'1|t: the list changed while fzf was open; nothing changed. Run t plan again.|## Today\n- [ ] A\n\n## Later\n- [ ] C\n- [ ] D\n\n## Done' "$rc|$out|$(file)"
+
+fresh "$ABCD"
+FZF_VERSION='0.35.1 (old)' run_plan '\n  1  Today  A'
+check "plan: an fzf too old is refused" "1|t: t plan needs fzf 0.36 or later; yours is 0.35|$ABCD" "$rc|$out|$(file)"$'\n'
+
+# The reminder: on a terminal, for a list planned before today with items in Today.
+fresh "$ABCD"
+out=$(on_tty list); check "list: no reminder for a list never planned" 0 "${#${(M)${(f)out}:#*plan*}}"
+print -r -- 2026-01-02 >"$(plan_of)"
+out=$(on_tty list)
+check "list: a reminder for a list not planned today" \
+  "Today was last planned on 2026-01-02. Run t plan to start the day." "${${(f)out}[-1]}"
+print -r -- "$today" >"$(plan_of)"
+out=$(on_tty); check "list: no reminder once planned today" 0 "${#${(M)${(f)out}:#*plan*}}"
+
 print "$pass passed, $fail failed"
 (( fail == 0 ))
