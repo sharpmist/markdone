@@ -85,6 +85,23 @@ fn complete_items_by_command() {
 }
 
 #[test]
+fn complete_more_items_after_numbers() {
+    let s = Sandbox::new("## Today\n- [ ] A\n\n## Later\n- [ ] B\n- [ ] C\n- [ ] D\n\n## Done\n");
+    assert_eq!(
+        s.t(&["complete", "today", "3"]).stdout,
+        "2\t  2  Later  B\n4\t  4  Later  D\n"
+    );
+    assert_eq!(
+        s.t(&["complete", "@Todo", "promote", "2", "4"]).stdout,
+        "3\t  3  Later  C\n"
+    );
+    assert_eq!(s.t(&["complete", "later", "1"]).stdout, "");
+    // After text, or after a command that takes one item, nothing.
+    assert_eq!(s.t(&["complete", "today", "milk"]).stdout, "");
+    assert_eq!(s.t(&["complete", "done", "1"]).stdout, "");
+}
+
+#[test]
 fn list_names_are_quoted_for_the_shell() {
     let s = Sandbox::new(EMPTY);
     s.t(&["lists", "add", "Side projects"]);

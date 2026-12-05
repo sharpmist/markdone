@@ -331,6 +331,42 @@ impl Doc {
         Ok((new_n, item.text))
     }
 
+    /// Moves several open items, each to the end of its target section, in the order given, as
+    /// one change; returns each item's new number (after all the moves) and its text. The numbers
+    /// must be distinct. Nothing changes when one isn't an open item, an item is already in its
+    /// target section, or a section has no heading.
+    pub fn move_many(&mut self, moves: &[(usize, &[u8])]) -> Result<Vec<(usize, Vec<u8>)>, Error> {
+        let open = self.open_with_index();
+        let mut picked = Vec::new();
+        for &(n, section) in moves {
+            let (i, item) = open.iter().find(|(_, it)| it.n == n).ok_or(Error::NoItem)?;
+            if item.section == section {
+                return Err(Error::AlreadyIn(section.to_vec()));
+            }
+            picked.push((*i, item.text.clone(), section));
+        }
+        let mut moved = self.clone();
+        let mut lines: Vec<usize> = picked.iter().map(|p| p.0).collect();
+        lines.sort_unstable();
+        lines.dedup();
+        for i in lines.into_iter().rev() {
+            moved.lines.remove(i);
+        }
+        let mut out: Vec<(usize, Vec<u8>)> = Vec::new();
+        for (_, text, section) in picked {
+            let n = moved.insert(section, &text)?;
+            // The new item pushes every item from its number on down by one.
+            for o in &mut out {
+                if o.0 >= n {
+                    o.0 += 1;
+                }
+            }
+            out.push((n, text));
+        }
+        *self = moved;
+        Ok(out)
+    }
+
     /// Open item `n`'s section and text, for the source half of `t move`.
     pub fn take(&self, n: usize) -> Result<Item, Error> {
         self.open_item(n).map(|(_, it)| it).ok_or(Error::NoItem)
@@ -573,6 +609,52 @@ mod tests {
             text(&d),
             "## Today\n\n## Later\n- [ ] C\n- [ ] A\n- [ ] B\n\n## Done\n"
         );
+    }
+
+    #[test]
+    fn move_many_in_one_change() {
+        let moved = |d: &mut Doc, moves: &[(usize, &[u8])]| {
+            d.move_many(moves)
+                .map(|v| v.into_iter().map(|(n, t)| (n, s(t))).collect::<Vec<_>>())
+        };
+        let abcde =
+            "## Today\n- [ ] A\n- [ ] B\n\n## Later\n- [ ] C\n- [ ] D\n- [ ] E\n\n## Done\n";
+        // In the order given, numbered as they end up.
+        let mut d = doc(abcde);
+        assert_eq!(
+            moved(&mut d, &[(5, b"Today"), (3, b"Today")]),
+            Ok(vec![(3, "E".into()), (4, "C".into())])
+        );
+        assert_eq!(
+            text(&d),
+            "## Today\n- [ ] A\n- [ ] B\n- [ ] E\n- [ ] C\n\n## Later\n- [ ] D\n\n## Done\n"
+        );
+        // Both ways at once: an item joining Today pushes Later's new items down.
+        let mut d = doc(abcde);
+        assert_eq!(
+            moved(&mut d, &[(1, b"Later"), (4, b"Today")]),
+            Ok(vec![(5, "A".into()), (2, "D".into())])
+        );
+        assert_eq!(
+            text(&d),
+            "## Today\n- [ ] B\n- [ ] D\n\n## Later\n- [ ] C\n- [ ] E\n- [ ] A\n\n## Done\n"
+        );
+        // Any failure changes nothing.
+        let mut d = doc(abcde);
+        let before = d.clone();
+        assert_eq!(
+            moved(&mut d, &[(3, b"Today"), (1, b"Today")]),
+            Err(Error::AlreadyIn(b"Today".to_vec()))
+        );
+        assert_eq!(
+            moved(&mut d, &[(3, b"Today"), (9, b"Today")]),
+            Err(Error::NoItem)
+        );
+        assert_eq!(
+            moved(&mut d, &[(1, b"Someday")]),
+            Err(Error::NoHeading(b"Someday".to_vec()))
+        );
+        assert_eq!(d, before);
     }
 
     #[test]

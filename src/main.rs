@@ -36,6 +36,7 @@ const USAGE: &str = r#"Usage:
   t done <item>             mark an item done                  (alias: d)
   t today <item>            move an item from Later to Today   (alias: promote)
   t later <item>            move an item from Today to Later   (alias: demote)
+  t today|later <n> <n>...  move several items, by number, in one change
   t rm <item>               remove an open item                (alias: remove)
   t reword <item> <text>    replace an open item's text, keeping its place
   t move <item> @<list>     move an item to another list, same section (alias: mv)
@@ -335,11 +336,15 @@ fn run() -> R {
         b"use" => return use_cmd(&lists, &settings, &a[1..]),
         b"complete" => match complete::words(&lists, todo_list, &a[1..]) {
             Complete::Print(text) => return out(&text),
-            Complete::Items { sel: s, cmd: c } => {
+            Complete::Items {
+                sel: s,
+                cmd: c,
+                given,
+            } => {
                 if s.is_some() {
                     sel = s;
                 }
-                complete_cmd = Some(c);
+                complete_cmd = Some((c, given));
             }
         },
         _ => {}
@@ -548,10 +553,10 @@ fn run() -> R {
                 .concat(),
             )
         }
-        b"complete" => out(&complete::items(
-            &run.doc,
-            &complete_cmd.expect("set above"),
-        )),
+        b"complete" => {
+            let (c, given) = complete_cmd.expect("set above");
+            out(&complete::items(&run.doc, &c, &given))
+        }
         b"pick" | b"f" => pick_cmd(&run, &mut locks, &cutoff),
         b"edit" | b"e" => edit(run.list.file(), locks),
         _ => {
@@ -675,8 +680,50 @@ fn edit(file: &Path, locks: Locks) -> R {
     }
 }
 
-/// `t today` and `t later`: moves an item to the end of the other section, in one write.
+/// `t today` and `t later`: moves an item to the end of the other section, in one write. When
+/// there are several words and every one is a number, each is an item: all of them move, in the
+/// order given, in one write, or none does.
 fn move_within(run: &Run, to: &[u8], cmd: &str, rest: &[Vec<u8>]) -> R {
+    let numbers: Option<Vec<usize>> = if rest.len() > 1 {
+        rest.iter().map(|w| doc::number(w)).collect()
+    } else {
+        None
+    };
+    if let Some(numbers) = numbers {
+        for (k, (n, word)) in numbers.iter().zip(rest).enumerate() {
+            let shown = lossy(word);
+            if numbers[..k].contains(n) {
+                return die(format!("item {shown} is given twice"));
+            }
+            let item = run
+                .doc
+                .take(*n)
+                .map_err(|_| format!("no open item {shown}; nothing moved"))?;
+            if item.section == to {
+                return die(format!(
+                    "item {shown} is already in {}; nothing moved",
+                    lossy(to)
+                ));
+            }
+        }
+        let moves: Vec<(usize, &[u8])> = numbers.iter().map(|&n| (n, to)).collect();
+        let mut doc = run.doc.clone();
+        let moved = doc.move_many(&moves).map_err(|e| match e {
+            DocError::NoHeading(s) => run.no_heading(&run.list, &s),
+            _ => "could not move the items; nothing moved".to_string(),
+        })?;
+        run.save(&run.list, &doc)?;
+        for (at, text) in moved {
+            run.print(
+                &[
+                    format!("Moved to {} as {at}: ", lossy(to)).as_bytes(),
+                    &text,
+                ]
+                .concat(),
+            )?;
+        }
+        return Ok(());
+    }
     let (n, shown) = run.item(cmd, rest)?;
     let mut doc = run.doc.clone();
     let (at, text) = doc.move_within(n, to).map_err(|e| match e {

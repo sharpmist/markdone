@@ -3,7 +3,7 @@
 
 use std::ffi::OsStr;
 
-use crate::doc::{Doc, row};
+use crate::doc::{Doc, number, row};
 use crate::lists::Lists;
 use crate::text;
 
@@ -165,7 +165,12 @@ pub enum Complete {
     Print(Vec<u8>),
     /// Offer the open items of a list (`sel`, or the current one) for this item command; the
     /// caller locks and tidies the list first, as for `t list`.
-    Items { sel: Option<Vec<u8>>, cmd: Vec<u8> },
+    /// `given` holds the items already named after `today` or `later`, which aren't offered again.
+    Items {
+        sel: Option<Vec<u8>>,
+        cmd: Vec<u8>,
+        given: Vec<usize>,
+    },
 }
 
 /// The lists, `<prefix><name, quoted for the shell> \t<the t lists line>`. Nothing when there are
@@ -190,6 +195,7 @@ fn list_choices(lists: &Lists, todo_list: Option<&OsStr>, prefix: &[u8]) -> Vec<
 ///   `@`                         the lists, inserted as `@<name>`
 ///   `@<list>`                   the commands, as after `t `
 ///   `[@<list>] <item command>`  that list's open items
+///   `[@<list>] today|later <numbers>`  the open items not named yet, as `t today 3 4` takes several
 ///   `use`, `lists rm`, `lists rename`  the lists
 ///   `move <item>`               the lists, as `@<name>`
 ///   `lists`                     its subcommands
@@ -238,15 +244,31 @@ pub fn words(lists: &Lists, todo_list: Option<&OsStr>, words: &[Vec<u8>]) -> Com
         return Complete::Items {
             sel,
             cmd: w[0].clone(),
+            given: Vec::new(),
         };
+    }
+    if w.len() >= 2
+        && matches!(
+            w[0].as_slice(),
+            b"today" | b"promote" | b"later" | b"demote"
+        )
+    {
+        let given: Option<Vec<usize>> = w[1..].iter().map(|x| number(x)).collect();
+        if let Some(given) = given {
+            return Complete::Items {
+                sel,
+                cmd: w[0].clone(),
+                given,
+            };
+        }
     }
     print(Vec::new())
 }
 
 /// The open items `cmd` can take, `<number>[ ""]\t<the t list row, links shown as their text>`:
 /// `today` offers Later's items and `later` Today's; for `reword` the insert ends in `""` so the
-/// cursor lands between the quotes for the new text.
-pub fn items(doc: &Doc, cmd: &[u8]) -> Vec<u8> {
+/// cursor lands between the quotes for the new text. Items numbered in `given` are left out.
+pub fn items(doc: &Doc, cmd: &[u8], given: &[usize]) -> Vec<u8> {
     let (only, suffix): (Option<&[u8]>, &str) = match cmd {
         b"today" | b"promote" => (Some(b"Later"), ""),
         b"later" | b"demote" => (Some(b"Today"), ""),
@@ -255,7 +277,7 @@ pub fn items(doc: &Doc, cmd: &[u8]) -> Vec<u8> {
     };
     let mut out = Vec::new();
     for it in doc.open_items() {
-        if only.is_some_and(|s| s != it.section) {
+        if only.is_some_and(|s| s != it.section) || given.contains(&it.n) {
             continue;
         }
         out.extend(format!("{}{suffix}\t", it.n).into_bytes());
@@ -286,19 +308,19 @@ mod tests {
             b"## Today\n- [ ] Ship [PROJ-1](https://jira.example.com/browse/PROJ-1)\n## Later\n- [ ] Later one\n",
         );
         assert_eq!(
-            items(&doc, b"done"),
+            items(&doc, b"done", &[]),
             b"1\t  1  Today  Ship PROJ-1\n2\t  2  Later  Later one\n".to_vec()
         );
         assert_eq!(
-            items(&doc, b"today"),
+            items(&doc, b"today", &[]),
             b"2\t  2  Later  Later one\n".to_vec()
         );
         assert_eq!(
-            items(&doc, b"demote"),
+            items(&doc, b"demote", &[]),
             b"1\t  1  Today  Ship PROJ-1\n".to_vec()
         );
         assert_eq!(
-            items(&doc, b"reword"),
+            items(&doc, b"reword", &[]),
             b"1 \"\"\t  1  Today  Ship PROJ-1\n2 \"\"\t  2  Later  Later one\n".to_vec()
         );
     }

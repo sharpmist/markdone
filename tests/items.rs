@@ -158,6 +158,55 @@ fn today_and_later() {
 }
 
 #[test]
+fn today_and_later_with_several_items() {
+    let s = Sandbox::new("## Today\n- [ ] A\n\n## Later\n- [ ] B\n- [ ] C\n- [ ] D\n\n## Done\n");
+    assert_eq!(
+        s.t(&["today", "4", "2"]).all(),
+        "0|Moved to Today as 2: D\nMoved to Today as 3: B\n"
+    );
+    assert_eq!(
+        s.file(),
+        "## Today\n- [ ] A\n- [ ] D\n- [ ] B\n\n## Later\n- [ ] C\n\n## Done\n"
+    );
+    assert_eq!(s.t(&["undo"]).status, 0, "one change, one undo");
+    assert_eq!(
+        s.file(),
+        "## Today\n- [ ] A\n\n## Later\n- [ ] B\n- [ ] C\n- [ ] D\n\n## Done\n"
+    );
+    assert_eq!(
+        s.t(&["demote", "1", "3"]).all(),
+        "1|t: item 3 is already in Later; nothing moved\n"
+    );
+
+    // Any bad item: nothing moves.
+    let before = s.file();
+    assert_eq!(
+        s.t(&["today", "2", "2"]).all(),
+        "1|t: item 2 is given twice\n"
+    );
+    assert_eq!(
+        s.t(&["today", "2", "9"]).all(),
+        "1|t: no open item 9; nothing moved\n"
+    );
+    assert_eq!(
+        s.t(&["today", "2", "1"]).all(),
+        "1|t: item 1 is already in Today; nothing moved\n"
+    );
+    assert_eq!(s.file(), before);
+
+    // Words that aren't all numbers are one text reference, as before.
+    let s = Sandbox::new("## Today\n\n## Later\n- [ ] Fix the build\n- [ ] 2 cups\n\n## Done\n");
+    assert_eq!(
+        s.t(&["today", "fix", "the", "build"]).all(),
+        "0|Moved to Today as 1: Fix the build\n"
+    );
+    assert_eq!(
+        s.t(&["today", "2", "cups"]).all(),
+        "0|Moved to Today as 2: 2 cups\n"
+    );
+}
+
+#[test]
 fn items_by_text() {
     let p7 = l("PROJ-7");
     let s = Sandbox::new(

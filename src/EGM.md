@@ -57,7 +57,8 @@ Commands, dispatched in 0.3.0's order by `[main:run]`:
   example>`, the same table as 0.3.0's.
 - `[complete:words]`: what Tab offers after `t <words> ` (`[complete:Complete]`): printed at once,
   or a list's items, which the caller offers after locking and tidying that list.
-- `[complete:items]`: the open items an item command can take.
+- `[complete:items]`: the open items an item command can take; after `today` or `later` and item
+  numbers, the items not named yet.
 - `[complete:ITEM_CMDS]`: the commands that take an `<item>`.
 
 ### `text.rs`: pure text helpers
@@ -207,6 +208,10 @@ Commands, dispatched in 0.3.0's order by `[main:run]`:
   `- [X] ` and indented items are ordinary lines.
 - **Insert position.** At the end of the first section with the name, after its last non-blank
   line (blank: only spaces and tabs).
+- **Several items.** `t today` and `t later` with two or more words, all numbers, move each item
+  (`move_many`), in the order given, to the end of the section, in one write; a repeated number,
+  a number that isn't an open item or one already in the section moves nothing. Otherwise the
+  words join into one reference.
 - **Done.** `finish` writes `- [x] <today> <text>` directly under the first `## Done` and fails
   when the item, its text or the heading is missing.
 - **Tidy.** Links Jira keys on `- [ ] ` and `- [x] ` lines; gives today's date to done items whose
